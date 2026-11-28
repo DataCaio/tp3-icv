@@ -2,3 +2,5 @@
 *.jpg
 .venv
 *.keras
+!figuras/arquitetura.png
+!figuras/medianas.png
