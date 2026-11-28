@@ -1,0 +1,227 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[brazilian]{babel}
+\usepackage{geometry}
+\usepackage[skip=5pt plus1pt, indent=20pt]{parskip}
+\usepackage{etoolbox}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{subcaption}
+\usepackage{amsthm,amssymb,amsmath}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[colorlinks=true, linkcolor=blue, urlcolor=blue, citecolor=blue]{hyperref}
+\raggedbottom
+
+\makeatletter
+\patchcmd{\@startsection}
+  {\@afterindentfalse}
+  {\@afterindenttrue}
+  {}{}
+\makeatother
+
+\geometry{margin=2.5cm}
+
+% Listas mais compactas
+\setlist{itemsep=2pt, topsep=3pt, parsep=0pt}
+
+% Trechos de código no texto (sem aspas, por causa do babel brazilian)
+\newcommand{\cod}[1]{\texttt{#1}}
+
+\title{\textbf{Trabalho Prático 3 - Introdução a Computação Visual }}
+\author{\textbf{Caio Henrique de Miranda Onofre - 2024023945}}
+\date{\parbox{\linewidth}{\centering
+    \vspace{0.0cm}
+    Universidade Federal de Minas Gerais (UFMG)\\
+    Belo Horizonte - MG - Brasil\\[0.5em]
+    \href{mailto:caionofre@ufmg.br}{caionofre@ufmg.br}\\
+    \small\url{https://github.com/DataCaio/tp3-icv}\\[0.5cm]
+}}
+
+\graphicspath{{figuras/}{resultados/}}
+
+\begin{document}
+
+\maketitle
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section*{Solução}
+
+\paragraph{Limpeza dos dados.} Cinco amostras possuem rótulo com \emph{sete}
+caracteres (por exemplo, \cod{006343}: \cod{Y4JS1VW}), o que é incompatível com
+uma saída de tamanho fixo igual a seis. Elas foram desconsideradas: três do
+treinamento, uma da validação e uma do teste, restando 7997, 999 e 999 imagens. Além disso, 98
+imagens do treinamento possuem rótulos com o caractere \cod{?} (114 posições
+desconhecidas). Em vez de descartá-las, a posição desconhecida é ignorada pela
+função de perda, aproveitando os demais caracteres da imagem. Validação e teste não contêm \cod{?}.
+
+\paragraph{Pré-processamento.} As imagens são lidas em tons de cinza e
+normalizadas para $[0,1]$. Como o ruído é do tipo sal e pimenta, avaliamos a
+aplicação de um filtro de mediana antes da rede, com três configurações: sem
+filtro, $3\times3$ e $5\times5$. Para cada uma, um modelo é treinado do zero.
+
+\paragraph{Arquitetura.} Foi construída (Figura~\ref{fig:arq}) uma CNN que lê a
+imagem inteira, sem segmentar os caracteres. Ela tem quatro blocos
+convolucionais ($3\times3$, com 32, 64, 128 e 256 filtros), cada um seguido de
+\emph{Batch Normalization}~\cite{bn}, ReLU e \emph{max pooling} $2\times2$.
+As convoluções usam \emph{padding} para que as bordas da imagem, onde ficam o
+primeiro e o último caractere, não sejam descartadas. O mapa final
+($3\times11\times256$) é achatado e passa por uma camada densa de 512 unidades
+com \emph{dropout}~\cite{dropout} de 0,5 antes e depois. Uma última camada
+densa produz $6\times36$ valores, reorganizados em seis distribuições
+independentes, uma por posição, via \emph{softmax}. No total são cerca de 4,8
+milhões de parâmetros.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\linewidth]{arquitetura.png}
+    \caption{Arquitetura da rede. Cada posição do captcha é classificada por uma
+    \emph{softmax} própria sobre as 36 classes.}
+    \label{fig:arq}
+\end{figure}
+
+\paragraph{Treinamento.} A loss escolhida foi a entropia cruzada categórica, calculada
+por posição e com média apenas sobre as posições de rótulo conhecido (máscara
+para os \cod{?}). Otimizador Adam com taxa de aprendizado $10^{-3}$, batch de 128
+imagens e 20 épocas. Mantemos o modelo da época com menor perda na validação.
+
+\paragraph{Batch Normalization na camada densa.} Ao adicionar BN e \emph{padding} às
+convoluções, a entrada da camada densa passou de 2304 para 8448 valores, todos
+não negativos. Nas primeiras iterações, todas as 512 ReLUs da
+camada densa ficaram permanentemente negativas (\emph{dying ReLU}), e a loss
+estagnou em $\ln 36 \approx 3{,}58$, ou seja, a rede previa a distribuição
+uniforme. Inserir BN antes da ReLU da camada densa resolveu o problema.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section*{Resultados}
+
+A Figura~\ref{fig:graf} mostra a taxa de reconhecimento no teste em função do
+número mínimo de caracteres corretos por captcha, e a Tabela~\ref{tab:res}
+resume os números. A primeira linha da tabela corresponde a uma versão inicial
+da rede, sem BN, sem \emph{dropout}, sem \emph{padding} e com 10 épocas.
+Ao observar a loss da versão inicial, notou-se a possibildade de \textit{oveffiting}, levando ao aprimoramente para construir a versão final.
+
+\begin{figure}[h]
+    \centering
+    \begin{minipage}{0.5\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{grafico_reconhecimento.png}
+        \caption{Taxa de reconhecimento no teste $\times$ número mínimo de
+        caracteres corretos.}
+        \label{fig:graf}
+    \end{minipage}\hfill
+    \begin{minipage}{0.47\linewidth}
+        \centering
+        \small
+        \captionof{table}{Resultados no teste: acurácia por caractere e fração
+        de captchas com $\geq5$ e com os 6 caracteres corretos.}
+        \label{tab:res}
+        \begin{tabular}{lccc}
+            \toprule
+            Modelo & Caract. & $\geq5$ & 6 \\
+            \midrule
+            Inicial, sem mediana & 82,8\% & 76,2\% & 25,9\% \\
+            Final, sem mediana   & \textbf{86,1\%} & \textbf{80,6\%} & \textbf{39,4\%} \\
+            Final, mediana $3\times3$ & 83,6\% & 73,8\% & 33,6\% \\
+            Final, mediana $5\times5$ & 80,1\% & 66,4\% & 24,4\% \\
+            \bottomrule
+        \end{tabular}
+    \end{minipage}
+\end{figure}
+
+\begin{figure}[h]
+    \centering
+    \begin{subfigure}[b]{0.36\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{exemplos.png}
+        \caption{Saídas do modelo sem mediana.}
+        \label{fig:ex}
+    \end{subfigure}\hfill
+    \begin{subfigure}[b]{0.61\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{medianas.png}
+        \caption{Captcha \cod{009032} com cada filtro e o respectivo modelo.}
+        \label{fig:med}
+    \end{subfigure}
+    \caption{Resultados qualitativos. Abaixo de cada imagem está a
+    \emph{string reconhecida}; caracteres em vermelho diferem do
+    \emph{ground-truth}.}
+    \label{fig:qual}
+\end{figure}
+
+\paragraph{Regularização.} BN, \emph{dropout} e \emph{padding}
+elevaram a acurácia por caractere de 82,8\% para 86,1\% e a taxa de captchas
+inteiramente corretos de 25,9\% para 39,4\%. Com o \emph{dropout}, a acurácia de
+treino (82\%) ficou abaixo da de validação (85\%), e as duas curvas ainda subiam
+na 20ª época. Isso indica que o modelo não está mais em \emph{overfitting} e que
+mais épocas provavelmente trariam ganhos. A validação oscilou bastante nas
+primeiras épocas, enquanto as estatísticas acumuladas do BN ainda não tinham
+convergido.
+
+\paragraph{Formato da curva.} A queda acentuada em 5 e 6 caracteres pode ser uma
+consequência direta da acurácia por caractere. Se os erros forem
+aproximadamente independentes, a chance de acertar os seis caracteres é
+$p^6$. Com $p = 0{,}861$, isso dá $0{,}861^6 \approx 0{,}41$, muito próximo dos
+39,4\% observados. Assim, cada ponto percentual de acurácia por caractere vale
+vários pontos no captcha completo. Para chegar a 80\% de captchas inteiros
+seriam necessários cerca de 96\% por caractere.
+
+\paragraph{Filtro de mediana.} Ao contrário do esperado, a mediana piorou os
+resultados de forma monotônica com o tamanho da janela. A
+Figura~\ref{fig:med} mostra o motivo: além do ruído, o filtro borra e funde os
+traços dos caracteres. Detalhes que distinguem \cod{B} de \cod{8} ou \cod{T} de
+\cod{Y} desaparecem, enquanto os traços curvos, mais grossos que o ruído,
+permanecem. A CNN aprende sozinha a ignorar o ruído pontual, de modo que o
+filtro apenas remove informação útil.
+
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section*{Discussão}
+
+\textbf{Prós.} O método não exige segmentação dos caracteres, uma etapa frágil
+quando os caracteres se sobrepõem ou são cortados pelos traços. Ele é treinado
+de ponta a ponta, aproveita imagens com rótulos parcialmente desconhecidos por
+meio da máscara na perda e tem arquitetura simples.
+
+\textbf{Contras.}A ligação entre região da imagem e posição do caractere é
+aprendida implicitamente pela camada densa, que concentra a maior parte dos
+parâmetros (cerca de 4,3 milhões) e por isso tende ao \emph{overfitting}. A
+acurácia de 39\% em captchas completos ainda é baixa para uso prático.
+
+\textbf{Trabalhos futuros.} Mais épocas com redução da taxa de aprendizado,
+\emph{data augmentation} (pequenas translações e rotações) e, principalmente,
+uma arquitetura recorrente com perda CTC~\cite{ctc}. Nessa arquitetura, as
+colunas do mapa convolucional formam uma sequência e o alinhamento com os
+caracteres é aprendido automaticamente, o que também permitiria rótulos de
+comprimento variável.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\newpage
+\begin{thebibliography}{9}
+
+\bibitem{slides}
+\textit{Introdução à Computação Visual: slides da disciplina}.
+Departamento de Ciência da Computação, Universidade Federal de Minas Gerais,
+2026.
+
+\bibitem{bn}
+S.~Ioffe e C.~Szegedy.
+\textit{Batch Normalization: Accelerating Deep Network Training by Reducing
+Internal Covariate Shift}. ICML, 2015.
+
+\bibitem{dropout}
+N.~Srivastava, G.~Hinton, A.~Krizhevsky, I.~Sutskever e R.~Salakhutdinov.
+\textit{Dropout: A Simple Way to Prevent Neural Networks from Overfitting}.
+JMLR, 15:1929--1958, 2014.
+
+\bibitem{ctc}
+A.~Graves, S.~Fernández, F.~Gomez e J.~Schmidhuber.
+\textit{Connectionist Temporal Classification: Labelling Unsegmented Sequence
+Data with Recurrent Neural Networks}. ICML, 2006.
+
+
+\end{thebibliography}
+
+\end{document}
